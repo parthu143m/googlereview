@@ -190,6 +190,18 @@ export default function QrTemplateEditor({
                   />
                 )}
               </div>
+              <div
+                style={{
+                  left: `${template.xPct}%`,
+                  top: `${template.yPct + heightPct}%`,
+                  width: `${widthPct}%`,
+                }}
+                className="absolute pt-1 text-center pointer-events-none"
+              >
+                <span className="inline-block px-1.5 py-0.5 rounded bg-white/90 text-[10px] font-bold text-zinc-900 leading-tight truncate max-w-full">
+                  QR Name
+                </span>
+              </div>
             </div>
           </div>
 

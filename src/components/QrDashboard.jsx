@@ -284,15 +284,7 @@ export default function QrDashboard({ user }) {
   const buildQrDownloadDataUrl = async (qr) => {
     const cleanBase = (baseUrl || window.location.origin).replace(/\/+$/, "");
     const scanUrl = `${cleanBase}/q/${qr.code}`;
-
-    if (!template) {
-      const dataUrl = await QRCode.toDataURL(scanUrl, {
-        width: 600,
-        margin: 2,
-        color: { dark: "#09090b", light: "#ffffff" },
-      });
-      return { dataUrl, filename: `${qr.code}.png` };
-    }
+    const qrName = qr.name || qr.label || qr.code;
 
     const loadImg = (src) =>
       new Promise((resolve, reject) => {
@@ -301,6 +293,28 @@ export default function QrDashboard({ user }) {
         img.onerror = reject;
         img.src = src;
       });
+
+    if (!template) {
+      const qrDataUrl = await QRCode.toDataURL(scanUrl, {
+        width: 600,
+        margin: 2,
+        color: { dark: "#09090b", light: "#ffffff" },
+      });
+      const qrImg = await loadImg(qrDataUrl);
+      const canvas = document.createElement("canvas");
+      canvas.width = 600;
+      canvas.height = 660;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(qrImg, 0, 0, 600, 600);
+      ctx.fillStyle = "#09090b";
+      ctx.font = "bold 28px system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(qrName, 300, 628, 560);
+      return { dataUrl: canvas.toDataURL("image/png"), filename: `${qr.code}.png` };
+    }
 
     const wPct = template.widthPct ?? template.sizePct ?? 26;
     const hPct =
@@ -329,6 +343,18 @@ export default function QrDashboard({ user }) {
     const ctx = canvas.getContext("2d");
     ctx.drawImage(bgImg, 0, 0, template.width, template.height);
     ctx.drawImage(qrImg, boxXPx, boxYPx, boxWidthPx, boxHeightPx);
+
+    const fontSize = Math.max(14, Math.round(boxWidthPx * 0.1));
+    ctx.font = `bold ${fontSize}px system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const textCenterX = boxXPx + boxWidthPx / 2;
+    const textTopY = Math.min(
+      template.height - fontSize - 6,
+      boxYPx + boxHeightPx + Math.max(6, Math.round(fontSize * 0.35))
+    );
+    ctx.fillStyle = "#09090b";
+    ctx.fillText(qrName, textCenterX, textTopY, boxWidthPx * 1.15);
 
     return {
       dataUrl: canvas.toDataURL("image/png"),
