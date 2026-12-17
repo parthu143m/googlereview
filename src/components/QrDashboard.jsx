@@ -4,6 +4,18 @@ import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
+import {
+  AlignmentType,
+  BorderStyle,
+  Document,
+  ImageRun,
+  Packer,
+  Paragraph,
+  Table,
+  TableCell,
+  TableRow,
+  WidthType,
+} from "docx";
 import QrTemplateEditor from "./QrTemplateEditor";
 
 function QrImage({ url, label }) {
@@ -78,6 +90,7 @@ export default function QrDashboard({ user }) {
   const [activeView, setActiveView] = useState("all"); // "all" | "assign" | "assigned" | "users"
   const [template, setTemplate] = useState(null);
   const [downloadingBatch, setDownloadingBatch] = useState(false);
+  const [showDownloadModal, setShowDownloadModal] = useState(false);
 
   useEffect(() => {
     try {
@@ -281,10 +294,12 @@ export default function QrDashboard({ user }) {
     }
   };
 
-  const buildQrDownloadDataUrl = async (qr) => {
+  const buildQrDownloadDataUrl = async (qr, imageFormat = "png") => {
     const cleanBase = (baseUrl || window.location.origin).replace(/\/+$/, "");
     const scanUrl = `${cleanBase}/q/${qr.code}`;
     const qrName = qr.name || qr.label || qr.code;
+    const mime = imageFormat === "jpg" ? "image/jpeg" : "image/png";
+    const ext = imageFormat === "jpg" ? "jpg" : "png";
 
     const loadImg = (src) =>
       new Promise((resolve, reject) => {
@@ -313,7 +328,12 @@ export default function QrDashboard({ user }) {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(qrName, 300, 628, 560);
-      return { dataUrl: canvas.toDataURL("image/png"), filename: `${qr.code}.png` };
+      return {
+        dataUrl: canvas.toDataURL(mime, 0.95),
+        filename: `${qr.code}.${ext}`,
+        width: canvas.width,
+        height: canvas.height,
+      };
     }
 
     const wPct = template.widthPct ?? template.sizePct ?? 26;
@@ -341,6 +361,8 @@ export default function QrDashboard({ user }) {
     canvas.width = template.width;
     canvas.height = template.height;
     const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bgImg, 0, 0, template.width, template.height);
     ctx.drawImage(qrImg, boxXPx, boxYPx, boxWidthPx, boxHeightPx);
 
@@ -357,14 +379,16 @@ export default function QrDashboard({ user }) {
     ctx.fillText(qrName, textCenterX, textTopY, boxWidthPx * 1.15);
 
     return {
-      dataUrl: canvas.toDataURL("image/png"),
-      filename: `${qr.code}-poster.png`,
+      dataUrl: canvas.toDataURL(mime, 0.95),
+      filename: `${qr.code}-poster.${ext}`,
+      width: canvas.width,
+      height: canvas.height,
     };
   };
 
-  const triggerDownload = (dataUrl, filename) => {
+  const triggerDownload = (href, filename) => {
     const link = document.createElement("a");
-    link.href = dataUrl;
+    link.href = href;
     link.download = filename;
     document.body.appendChild(link);
     link.click();
@@ -372,27 +396,127 @@ export default function QrDashboard({ user }) {
   };
 
   const handleDownload = async (qr) => {
-    const { dataUrl, filename } = await buildQrDownloadDataUrl(qr);
+    const { dataUrl, filename } = await buildQrDownloadDataUrl(qr, "png");
     triggerDownload(dataUrl, filename);
   };
 
-  const handleDownloadSelected = async () => {
+  const handleDownloadSelected = () => {
     if (selectedCodes.length === 0) {
       setError("Please select at least one QR code to download.");
       return;
     }
+    setShowDownloadModal(true);
+  };
 
+  const handleDownloadSelectedImages = async (imageFormat) => {
     try {
+      setShowDownloadModal(false);
       setDownloadingBatch(true);
       setError("");
       const selectedQrs = qrcodes.filter((q) => selectedCodes.includes(q.code));
       for (const qr of selectedQrs) {
-        const { dataUrl, filename } = await buildQrDownloadDataUrl(qr);
+        const { dataUrl, filename } = await buildQrDownloadDataUrl(
+          qr,
+          imageFormat
+        );
         triggerDownload(dataUrl, filename);
         await new Promise((r) => setTimeout(r, 180));
       }
     } catch (err) {
       setError(err.message || "Failed to download selected QR codes.");
+    } finally {
+      setDownloadingBatch(false);
+    }
+  };
+
+  const handleDownloadSelectedWord = async () => {
+    try {
+      setShowDownloadModal(false);
+      setDownloadingBatch(true);
+      setError("");
+      const selectedQrs = qrcodes.filter((q) => selectedCodes.includes(q.code));
+
+      const items = await Promise.all(
+        selectedQrs.map(async (qr) => {
+          const { dataUrl, width, height } = await buildQrDownloadDataUrl(
+            qr,
+            "png"
+          );
+          const res = await fetch(dataUrl);
+          const buffer = new Uint8Array(await res.arrayBuffer());
+          const targetWidth = 260;
+          const targetHeight = Math.round((height / width) * targetWidth);
+          return { buffer, targetWidth, targetHeight };
+        })
+      );
+
+      const noBorder = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
+      const cellBorders = {
+        top: noBorder,
+        bottom: noBorder,
+        left: noBorder,
+        right: noBorder,
+      };
+
+      const rows = [];
+      for (let i = 0; i < items.length; i += 2) {
+        const pair = [items[i], items[i + 1]];
+        const cells = pair.map((item) => {
+          if (!item) {
+            return new TableCell({
+              borders: cellBorders,
+              width: { size: 50, type: WidthType.PERCENTAGE },
+              children: [new Paragraph("")],
+            });
+          }
+          return new TableCell({
+            borders: cellBorders,
+            width: { size: 50, type: WidthType.PERCENTAGE },
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                spacing: { before: 120, after: 180 },
+                children: [
+                  new ImageRun({
+                    data: item.buffer,
+                    transformation: {
+                      width: item.targetWidth,
+                      height: item.targetHeight,
+                    },
+                    type: "png",
+                  }),
+                ],
+              }),
+            ],
+          });
+        });
+        rows.push(new TableRow({ children: cells }));
+      }
+
+      const doc = new Document({
+        sections: [
+          {
+            properties: {
+              page: {
+                margin: { top: 400, bottom: 400, left: 400, right: 400 },
+              },
+            },
+            children: [
+              new Table({
+                width: { size: 100, type: WidthType.PERCENTAGE },
+                rows,
+              }),
+            ],
+          },
+        ],
+      });
+
+      const blob = await Packer.toBlob(doc);
+      const url = URL.createObjectURL(blob);
+      triggerDownload(url, "qr-codes.docx");
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+      setError(err.message || "Failed to generate Word document.");
     } finally {
       setDownloadingBatch(false);
     }
@@ -485,6 +609,57 @@ export default function QrDashboard({ user }) {
             )}
           </div>
         </header>
+
+        {showDownloadModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs px-4">
+            <div className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-2xl space-y-4">
+              <div>
+                <h2 className="text-lg font-semibold text-white">
+                  Download Selected ({selectedCodes.length})
+                </h2>
+                <p className="text-xs text-zinc-400 mt-1">
+                  Choose whether to download as individual images or all QR
+                  codes in one Word document.
+                </p>
+              </div>
+
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadSelectedImages("png")}
+                  className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold text-white transition cursor-pointer text-left flex items-center justify-between"
+                >
+                  <span>Download as PNG Images</span>
+                  <span className="text-xs opacity-80">.png</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadSelectedImages("jpg")}
+                  className="w-full py-2.5 px-4 rounded-lg bg-sky-600 hover:bg-sky-500 text-sm font-semibold text-white transition cursor-pointer text-left flex items-center justify-between"
+                >
+                  <span>Download as JPG Images</span>
+                  <span className="text-xs opacity-80">.jpg</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadSelectedWord}
+                  className="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-semibold text-white transition cursor-pointer text-left flex items-center justify-between"
+                >
+                  <span>Download as Word Document</span>
+                  <span className="text-xs opacity-80">.docx</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowDownloadModal(false)}
+                className="w-full py-2 rounded-lg border border-zinc-700 hover:bg-zinc-800 text-xs font-medium text-zinc-300 transition cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
 
         {showAddModal && isAuthorized && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs px-4">
