@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
+import QrTemplateEditor from "./QrTemplateEditor";
 
 function QrImage({ url, label }) {
   const [dataUrl, setDataUrl] = useState("");
@@ -75,6 +76,32 @@ export default function QrDashboard({ user }) {
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeView, setActiveView] = useState("all"); // "all" | "assign" | "assigned" | "users"
+  const [template, setTemplate] = useState(null);
+  const [downloadingBatch, setDownloadingBatch] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("qr_poster_template");
+      if (saved) {
+        setTemplate(JSON.parse(saved));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleTemplateChange = (nextTemplate) => {
+    setTemplate(nextTemplate);
+    try {
+      if (nextTemplate) {
+        localStorage.setItem("qr_poster_template", JSON.stringify(nextTemplate));
+      } else {
+        localStorage.removeItem("qr_poster_template");
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -254,18 +281,95 @@ export default function QrDashboard({ user }) {
     }
   };
 
-  const handleDownload = async (qr) => {
+  const buildQrDownloadDataUrl = async (qr) => {
     const cleanBase = (baseUrl || window.location.origin).replace(/\/+$/, "");
     const scanUrl = `${cleanBase}/q/${qr.code}`;
-    const dataUrl = await QRCode.toDataURL(scanUrl, {
-      width: 600,
-      margin: 2,
+
+    if (!template) {
+      const dataUrl = await QRCode.toDataURL(scanUrl, {
+        width: 600,
+        margin: 2,
+        color: { dark: "#09090b", light: "#ffffff" },
+      });
+      return { dataUrl, filename: `${qr.code}.png` };
+    }
+
+    const loadImg = (src) =>
+      new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = src;
+      });
+
+    const wPct = template.widthPct ?? template.sizePct ?? 26;
+    const hPct =
+      template.heightPct ??
+      (((wPct / 100) * template.width) / template.height) * 100;
+
+    const boxWidthPx = Math.round((wPct / 100) * template.width);
+    const boxHeightPx = Math.round((hPct / 100) * template.height);
+    const boxXPx = Math.round((template.xPct / 100) * template.width);
+    const boxYPx = Math.round((template.yPct / 100) * template.height);
+
+    const qrDataUrl = await QRCode.toDataURL(scanUrl, {
+      width: Math.max(600, boxWidthPx, boxHeightPx),
+      margin: 1,
       color: { dark: "#09090b", light: "#ffffff" },
     });
+
+    const [bgImg, qrImg] = await Promise.all([
+      loadImg(template.dataUrl),
+      loadImg(qrDataUrl),
+    ]);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = template.width;
+    canvas.height = template.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(bgImg, 0, 0, template.width, template.height);
+    ctx.drawImage(qrImg, boxXPx, boxYPx, boxWidthPx, boxHeightPx);
+
+    return {
+      dataUrl: canvas.toDataURL("image/png"),
+      filename: `${qr.code}-poster.png`,
+    };
+  };
+
+  const triggerDownload = (dataUrl, filename) => {
     const link = document.createElement("a");
     link.href = dataUrl;
-    link.download = `${qr.code}.png`;
+    link.download = filename;
+    document.body.appendChild(link);
     link.click();
+    link.remove();
+  };
+
+  const handleDownload = async (qr) => {
+    const { dataUrl, filename } = await buildQrDownloadDataUrl(qr);
+    triggerDownload(dataUrl, filename);
+  };
+
+  const handleDownloadSelected = async () => {
+    if (selectedCodes.length === 0) {
+      setError("Please select at least one QR code to download.");
+      return;
+    }
+
+    try {
+      setDownloadingBatch(true);
+      setError("");
+      const selectedQrs = qrcodes.filter((q) => selectedCodes.includes(q.code));
+      for (const qr of selectedQrs) {
+        const { dataUrl, filename } = await buildQrDownloadDataUrl(qr);
+        triggerDownload(dataUrl, filename);
+        await new Promise((r) => setTimeout(r, 180));
+      }
+    } catch (err) {
+      setError(err.message || "Failed to download selected QR codes.");
+    } finally {
+      setDownloadingBatch(false);
+    }
   };
 
   const handleLogout = async () => {
@@ -549,6 +653,14 @@ export default function QrDashboard({ user }) {
           )}
         </div>
 
+        <QrTemplateEditor
+          template={template}
+          onChange={handleTemplateChange}
+          selectedCount={selectedCodes.length}
+          onDownloadSelected={handleDownloadSelected}
+          downloadingBatch={downloadingBatch}
+        />
+
         {isAuthorized && (activeView === "assign" || selectedCodes.length > 0) && (
           <div className="mb-6 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 flex flex-col lg:flex-row lg:items-center gap-3">
             <div className="flex items-center gap-3">
@@ -830,15 +942,13 @@ export default function QrDashboard({ user }) {
                   <div>
                     <div className="flex items-start justify-between gap-2 mb-4">
                       <div className="flex items-start gap-2.5">
-                        {isAuthorized && (
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => toggleSelectCode(qr.code)}
-                            aria-label={`Select ${qr.label}`}
-                            className="mt-1 h-4 w-4 rounded border-zinc-600 bg-zinc-950 accent-indigo-500 cursor-pointer"
-                          />
-                        )}
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelectCode(qr.code)}
+                          aria-label={`Select ${qr.label}`}
+                          className="mt-1 h-4 w-4 rounded border-zinc-600 bg-zinc-950 accent-indigo-500 cursor-pointer"
+                        />
                         <div>
                           <h2 className="text-base font-semibold text-white">
                             {qr.name || qr.label}
