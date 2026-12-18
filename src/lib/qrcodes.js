@@ -29,20 +29,23 @@ export async function ensureDefaultFiveQrCodes() {
 
   if (count === 0) {
     const now = new Date();
-    const initialDocs = Array.from({ length: 5 }, (_, index) => ({
-      code: `qr-${index + 1}`,
-      name: `QR Code #${index + 1}`,
-      label: `QR Code #${index + 1}`,
-      targetUrl: "",
-      phoneNumber: "",
-      payment: "",
-      scans: 0,
-      createdAt: now,
-      updatedAt: now,
-    }));
+    const initialDocs = Array.from({ length: 5 }, (_, index) => {
+      const itemTime = new Date(now.getTime() + index);
+      return {
+        code: `qr-${index + 1}`,
+        name: `QR Code #${index + 1}`,
+        label: `QR Code #${index + 1}`,
+        targetUrl: "",
+        phoneNumber: "",
+        payment: "",
+        scans: 0,
+        createdAt: itemTime,
+        updatedAt: itemTime,
+      };
+    });
 
     await collection.insertMany(initialDocs);
   }
 
-  return collection.find({}).sort({ createdAt: 1, code: 1 }).toArray();
+  return collection.find({}).sort({ createdAt: 1, _id: 1 }).toArray();
 }

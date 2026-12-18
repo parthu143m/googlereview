@@ -50,7 +50,7 @@ export async function GET() {
       session.role === "authorized" ? {} : { assignedTo: session.id };
     const docs = await collection
       .find(filter)
-      .sort({ createdAt: 1, code: 1 })
+      .sort({ createdAt: 1, _id: 1 })
       .toArray();
 
     return NextResponse.json(
@@ -89,6 +89,7 @@ export async function POST(request) {
         count === 1 && body.label
           ? labelPrefix
           : `${labelPrefix} #${existingCount + idx + 1}`;
+      const itemTime = new Date(now.getTime() + idx);
       return {
         code: `qr-${generateShortCode()}`,
         name: qrName,
@@ -97,8 +98,8 @@ export async function POST(request) {
         phoneNumber: "",
         payment: "",
         scans: 0,
-        createdAt: now,
-        updatedAt: now,
+        createdAt: itemTime,
+        updatedAt: itemTime,
       };
     });
 
